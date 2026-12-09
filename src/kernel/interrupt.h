@@ -1,5 +1,4 @@
 /* Cubic System Software - Interrupt Descriptor Table + 8259 PIC */
-/* Used to live at the top of keyboard.c, which made no sense. */
 
 #ifndef INTERRUPT_H
 #define INTERRUPT_H
@@ -36,8 +35,8 @@ void interrupts_enable(void);
 void interrupts_disable(void);
 int  interrupts_enabled(void);
 
-/* Called by the exception stubs. Panics with the vector name and the faulting
- * EIP/registers, then halts. Never returns. */
+/* Called by the exception stubs. Panics with the vector name and registers,
+ * then halts. Never returns. */
 __attribute__((noreturn))
 void exception_handler(uint32_t* frame);
 

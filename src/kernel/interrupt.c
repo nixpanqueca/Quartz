@@ -1,10 +1,9 @@
 /* Cubic System Software - Interrupt Descriptor Table + 8259 PIC */
-/* Used to live at the top of keyboard.c, which made no sense. */
 
 #include "interrupt.h"
 #include "console.h"
 #include "io.h"
-#include "openfirmware.h"
+#include "quartz.h"
 
 typedef struct {
     uint16_t base_low;
@@ -24,7 +23,7 @@ typedef struct {
 #define PIC2_COMMAND  0xA0
 #define PIC2_DATA     0xA1
 
-#define IDT_PRESENT_INTERRUPT  0x8E    /* present, ring 0, 32-bit interrupt gate */
+#define IDT_PRESENT_INTERRUPT  0x8E
 #define IDT_NOT_PRESENT        0x00
 
 /* Implemented in src/boot/isr.asm */
@@ -38,16 +37,10 @@ extern void isr24(void), isr25(void), isr26(void), isr27(void);
 extern void isr28(void), isr29(void), isr30(void), isr31(void);
 extern void isr32(void);            /* IRQ0 - PIT timer */
 extern void isr33(void);            /* IRQ1 - keyboard */
+extern void isr44(void);            /* IRQ12 - PS/2 mouse (via slave PIC) */
 
 static idt_entry_t idt[256];
 static idt_ptr_t   idtp;
-
-static void (*const exception_stubs[32])(void) = {
-    isr0,  isr1,  isr2,  isr3,  isr4,  isr5,  isr6,  isr7,
-    isr8,  isr9,  isr10, isr11, isr12, isr13, isr14, isr15,
-    isr16, isr17, isr18, isr19, isr20, isr21, isr22, isr23,
-    isr24, isr25, isr26, isr27, isr28, isr29, isr30, isr31
-};
 
 static void idt_set_gate(uint8_t vector, uint32_t handler,
                          uint16_t selector, uint8_t flags) {
@@ -58,19 +51,17 @@ static void idt_set_gate(uint8_t vector, uint32_t handler,
     idt[vector].flags     = flags;
 }
 
-/* ---- 8259A PIC ---- */
-
 static void pic_remap(void) {
-    outb(PIC1_COMMAND, 0x11); io_wait();   /* ICW1: edge triggered, expect ICW4 */
+    outb(PIC1_COMMAND, 0x11); io_wait();
     outb(PIC2_COMMAND, 0x11); io_wait();
 
-    outb(PIC1_DATA, 0x20); io_wait();      /* ICW2: master handles IRQ 0..7   */
-    outb(PIC2_DATA, 0x28); io_wait();      /*       slave handles IRQ 8..15   */
+    outb(PIC1_DATA, 0x20); io_wait();
+    outb(PIC2_DATA, 0x28); io_wait();
 
-    outb(PIC1_DATA, 0x04); io_wait();      /* ICW3: slave is on IRQ 2         */
+    outb(PIC1_DATA, 0x04); io_wait();
     outb(PIC2_DATA, 0x02); io_wait();
 
-    outb(PIC1_DATA, 0x01); io_wait();      /* ICW4: 8086 mode                 */
+    outb(PIC1_DATA, 0x01); io_wait();
     outb(PIC2_DATA, 0x01); io_wait();
 }
 
@@ -81,8 +72,6 @@ static void pic_unmask(uint8_t irq) {
         outb(PIC2_DATA, (uint8_t)(inb(PIC2_DATA) & ~(1u << (irq - 8))));
 }
 
-/* ---- Public ---- */
-
 void interrupt_init(void) {
     uint16_t code_segment;
 
@@ -91,19 +80,46 @@ void interrupt_init(void) {
     idtp.limit = (uint16_t)(sizeof(idt) - 1);
     idtp.base  = (uint32_t)(uintptr_t)&idt;
 
-    /* Start with every vector "not present" so a stray interrupt faults loudly
-     * instead of jumping into the weeds. */
+    /* Start with every vector "not present" so a stray interrupt faults loudly. */
     for (int i = 0; i < 256; i++)
         idt_set_gate((uint8_t)i, 0, code_segment, IDT_NOT_PRESENT);
 
-    for (int i = 0; i < 32; i++) {
-        idt_set_gate((uint8_t)i,
-                     (uint32_t)(uintptr_t)exception_stubs[i],
-                     code_segment, IDT_PRESENT_INTERRUPT);
-    }
+    idt_set_gate(0,  (uint32_t)(uintptr_t)isr0,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(1,  (uint32_t)(uintptr_t)isr1,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(2,  (uint32_t)(uintptr_t)isr2,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(3,  (uint32_t)(uintptr_t)isr3,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(4,  (uint32_t)(uintptr_t)isr4,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(5,  (uint32_t)(uintptr_t)isr5,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(6,  (uint32_t)(uintptr_t)isr6,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(7,  (uint32_t)(uintptr_t)isr7,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(8,  (uint32_t)(uintptr_t)isr8,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(9,  (uint32_t)(uintptr_t)isr9,  code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(10, (uint32_t)(uintptr_t)isr10, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(11, (uint32_t)(uintptr_t)isr11, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(12, (uint32_t)(uintptr_t)isr12, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(13, (uint32_t)(uintptr_t)isr13, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(14, (uint32_t)(uintptr_t)isr14, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(15, (uint32_t)(uintptr_t)isr15, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(16, (uint32_t)(uintptr_t)isr16, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(17, (uint32_t)(uintptr_t)isr17, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(18, (uint32_t)(uintptr_t)isr18, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(19, (uint32_t)(uintptr_t)isr19, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(20, (uint32_t)(uintptr_t)isr20, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(21, (uint32_t)(uintptr_t)isr21, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(22, (uint32_t)(uintptr_t)isr22, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(23, (uint32_t)(uintptr_t)isr23, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(24, (uint32_t)(uintptr_t)isr24, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(25, (uint32_t)(uintptr_t)isr25, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(26, (uint32_t)(uintptr_t)isr26, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(27, (uint32_t)(uintptr_t)isr27, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(28, (uint32_t)(uintptr_t)isr28, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(29, (uint32_t)(uintptr_t)isr29, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(30, (uint32_t)(uintptr_t)isr30, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(31, (uint32_t)(uintptr_t)isr31, code_segment, IDT_PRESENT_INTERRUPT);
 
     idt_set_gate(32, (uint32_t)(uintptr_t)isr32, code_segment, IDT_PRESENT_INTERRUPT);
     idt_set_gate(33, (uint32_t)(uintptr_t)isr33, code_segment, IDT_PRESENT_INTERRUPT);
+    idt_set_gate(44, (uint32_t)(uintptr_t)isr44, code_segment, IDT_PRESENT_INTERRUPT);
 
     __asm__ __volatile__("lidt (%0)" : : "r"(&idtp) : "memory");
 
@@ -114,8 +130,9 @@ void interrupt_init(void) {
 
     pic_unmask(0);     /* PIT timer */
     pic_unmask(1);     /* keyboard */
+    pic_unmask(2);     /* cascade for the slave PIC (mouse IRQ12 lives there) */
 
-    console_write("[boot] IDT loaded, PIC remapped, IRQ0 and IRQ1 unmasked\n");
+    console_write("[boot] IDT loaded, PIC remapped, IRQ0/IRQ1 unmasked\n");
 }
 
 void interrupts_enable(void) {
@@ -172,8 +189,5 @@ const char* exception_name(uint32_t vector) {
 
 __attribute__((noreturn))
 void exception_handler(uint32_t* frame) {
-    /* The frame goes to the crash screen as-is: it is the only place the
-     * register state of a fault survives, and a panic that cannot say where
-     * it died is barely better than a hang. */
-    MacCrash(exception_name(frame[REG_VECTOR]), frame[REG_ERROR], frame);
+    kernel_panic(exception_name(frame[REG_VECTOR]), frame[REG_ERROR]);
 }

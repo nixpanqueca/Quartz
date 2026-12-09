@@ -1,4 +1,0 @@
-name=Prism
-version=1.0
-type=service
-path=/system/compiled/prism/prism

@@ -1,151 +1,79 @@
-/* Cubic System Software - Prism Interface */
+/* Cubic System Software - Prism interface */
+/* Your own UI layer. Both functions are empty on purpose: write your code in
+ * them. Everything below is already wired up:
+ *   - prism.o is built and linked by the Makefile;
+ *   - openspark_main() calls prism_init() and bootanim() after fb_init();
+ *   - the framebuffer is active, so fb_* and fb_text() can draw directly. */
 
-/* PARKED, NOT BUILT.
- *
- * This is the graphical Prism: menubar, clock, dock. Every line of it goes
- * through framebuffer.c, and that file is gone, so this does not compile and
- * the Makefile does not list it. It stays in the tree as the reference for what
- * the framebuffer layer has to grow back: initialise from
- * mb->framebuffer_addr and the pitch, then these calls.
- *
- * Until then PrismT is the desktop that actually runs: services/prismtu/.
- */
-
-#include "quartz.h"
 #include "prism.h"
+#include "console.h"
+#include "fb_font.h"
 #include "framebuffer.h"
-#include "fs.h"
+#include "quartz.h"
+#include "timer.h"
 
-// Code by NixPanqueca -w-
+#define PRISM_WALLPAPER "/system/Backgrounds/placeholder1.png"
 
-static uint32_t blend_color(uint32_t c1, uint32_t c2, uint32_t t) {
-    uint32_t r1 = (c1 >> 16) & 0xFF;
-    uint32_t g1 = (c1 >> 8) & 0xFF;
-    uint32_t b1 = c1 & 0xFF;
-    uint32_t r2 = (c2 >> 16) & 0xFF;
-    uint32_t g2 = (c2 >> 8) & 0xFF;
-    uint32_t b2 = c2 & 0xFF;
-    uint32_t r = r1 + (r2 - r1) * t / 255;
-    uint32_t g = g1 + (g2 - g1) * t / 255;
-    uint32_t b = b1 + (b2 - b1) * t / 255;
-    return (r << 16) | (g << 8) | b;
-}
+void prism_background(void) {
+    uint32_t img_w = 0;
+    uint32_t img_h = 0;
 
-static void DrawMenubar(void) {
-    FB_drawrect(0, 0, screen_width, 18, 0x00DDDDDD); // menu
-    FB_drawrect(0, 0, screen_width, 0, 0x00FFFFFF);
-    FB_drawrect(0, 18, screen_width, 18, 0x00999999);
-    FB_drawrect(0, 19, screen_width, 19, 0x00000000);
+    if (!fb_image_size(PRISM_WALLPAPER, &img_w, &img_h)) {
+        console_write("prism: wallpaper not found: ");
+        console_write(PRISM_WALLPAPER);
+        console_putc('\n');
 
-    const fs_file_t* menubar = fs_find("/system/compiled/prism/bitmap/icon.bmp");
-    if (menubar) {
-        FB_drawbmp(12, 2, (const void*)(uint32_t)menubar->mod_start);
-    } else {
-        kernel_crash(0x00194);
-    }
-}
-
-char current_title[64];
-
-void PrismSetTitle(const char* title) {
-    int i;
-    for (i = 0; i < 63 && title[i]; i++)
-        current_title[i] = title[i];
-    current_title[i] = '\0';
-
-    DrawMenubar();
-
-    // title on the right: separator [8px] title [12px] clock [8px]
-    uint32_t len = 0;
-    while (current_title[len]) len++;
-
-    uint8_t hour, min, sec;
-    rtc_read(&hour, &min, &sec);
-
-    const char* ampm = hour >= 12 ? "PM" : "AM";
-    uint8_t h12 = hour % 12;
-    if (h12 == 0) h12 = 12;
-
-    char clock_str[9];
-    clock_str[0] = '0' + h12 / 10;
-    clock_str[1] = '0' + h12 % 10;
-    clock_str[2] = ':';
-    clock_str[3] = '0' + min / 10;
-    clock_str[4] = '0' + min % 10;
-    clock_str[5] = ' ';
-    clock_str[6] = ampm[0];
-    clock_str[7] = ampm[1];
-    clock_str[8] = '\0';
-
-    uint32_t text_w = len * 8;
-    uint32_t clock_w = 7 * 8; // "HH:MM XM"
-    uint32_t title_x = screen_width - 12 - text_w;
-    uint32_t sep_right = title_x - 8;
-    uint32_t sep_left = sep_right - 6;
-    uint32_t clock_x = sep_left - 8 - clock_w - 8;
-
-    // separator: 6px wide, full menubar height
-    // FB_drawrect(sep_left, 2, sep_right, 17, 0x00B2B2B2);
-    const fs_file_t* menuseparator = fs_find("/system/compiled/prism/bitmap/separator.bmp");
-    if (menuseparator) {
-        FB_drawbmp(sep_left, 0, (const void*)(uint32_t)menuseparator->mod_start);
-    } else {
-        FB_write(sep_left,2, "File not found!", 0x00000000, 1);
+        /* Visible on screen, not just in the serial log. */
+        fb_text_color(0x00FF0000u);
+        fb_text(8, fb_height / 2, "wallpaper not found:");
+        fb_text(8, fb_height / 2 + 16, PRISM_WALLPAPER);
+        return;
     }
 
-    // title text
-    FB_write(title_x, 3, current_title, 0x00000000, 1);
+    if (img_w == 0 || img_h == 0 || fb_width == 0 || fb_height == 0)
+        return;
 
-    // clock
-    FB_write(clock_x, 3, clock_str, 0x00000000, 1);
+    /* Cover, not fit: scale by the larger factor so one axis ends up
+     * exactly the screen size and the other overflows (and is cropped,
+     * centred). No black bars on any side, whichever axis overflows. */
+    float fit_x = (float)fb_width / (float)img_w;
+    float fit_y = (float)fb_height / (float)img_h;
+    float scale = (fit_x > fit_y) ? fit_x : fit_y;
+
+    int32_t draw_w = (int32_t)((float)img_w * scale + 0.5f);
+    int32_t draw_h = (int32_t)((float)img_h * scale + 0.5f);
+
+    /* Signed offsets: negative on the overflowing axis, so the crop is
+     * centred instead of taken from one side only. */
+    int32_t x = ((int32_t)fb_width - draw_w) / 2;
+    int32_t y = ((int32_t)fb_height - draw_h) / 2;
+
+    fb_draw_image(PRISM_WALLPAPER, x, y, scale, scale, 0);
 }
 
-static uint8_t last_sec = 0xFF;
+void prism_init(void) {
+    fb_font_load_ttf("/system/Fonts/Roboto-Light.ttf", 16);
 
-void PrismUpdateClock(void) {
-    uint8_t hour, min, sec;
-    rtc_read(&hour, &min, &sec);
-    if (sec == last_sec) return;
-    last_sec = sec;
+    prism_background();
 
-    const char* ampm = hour >= 12 ? "PM" : "AM";
-    uint8_t h12 = hour % 12;
-    if (h12 == 0) h12 = 12;
+    fb_draw_image("/system/DE/BGbar.png", 0, fb_height-45, 1, 1, "bottombar");
+    fb_alpha("bottombar", 0.8f);
+    fb_draw_image("/system/DE/menuQuartz.png", 8, fb_height-45, 0.23f, 0.23f, "menu");
 
-    char clock_str[9];
-    clock_str[0] = '0' + h12 / 10;
-    clock_str[1] = '0' + h12 % 10;
-    clock_str[2] = ':';
-    clock_str[3] = '0' + min / 10;
-    clock_str[4] = '0' + min % 10;
-    clock_str[5] = ' ';
-    clock_str[6] = ampm[0];
-    clock_str[7] = ampm[1];
-    clock_str[8] = '\0';
+    /* Build fingerprint at the bottom: a stale ISO is then obvious in a
+     * screenshot (version, compile date and compile time). */
+    /* uint32_t y = (fb_height > 16) ? fb_height - 16 : 0;
 
-    uint32_t len = 0;
-    while (current_title[len]) len++;
-    clock_str[8] = '\0';
-
-    uint32_t text_w = len * 8;
-    uint32_t clock_w = 7 * 8;
-    uint32_t title_x = screen_width - 12 - text_w;
-    uint32_t sep_right = title_x - 8;
-    uint32_t sep_left = sep_right - 8;
-    uint32_t clock_x = sep_left - 8 - clock_w - 8;
-
-    // clear old clock area with background
-    FB_drawrect(clock_x, 1, clock_x + clock_w + 7, 17, 0x00DDDDDD);
-
-    FB_write(clock_x, 3, clock_str, 0x00000000, 1);
+    fb_text_color(0x00FFFF00u);
+    fb_text(8, y, QUARTZ_VERSION);
+    fb_text(56, y, QUARTZ_BUILD_DATE);
+    fb_text(152, y, QUARTZ_BUILD_TIME); */
 }
 
-void PrismInit(void) {
-    FB_drawrect(0, 0, screen_width, screen_height, 0x0063639C);
-    PrismSetTitle(current_title);
+void prism_update(void) {
+    fb_draw_image("/system/DE/BGmenubar.png", 0, 0, 1, 1, "menubar");
 }
 
-void FB_update(void){
-    PrismUpdateClock();
-    PrismSetTitle(current_title);
+void bootanim(void) {
+    /* TODO: boot animation, drawn straight into the framebuffer. */
 }

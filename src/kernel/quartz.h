@@ -6,14 +6,14 @@
 #include <stdint.h>
 
 #define QUARTZ_NAME        "Quartz"
-#define QUARTZ_VERSION     "0.2.0"
+#define QUARTZ_VERSION     "0.3.0"
 #define QUARTZ_BUILD_DATE  __DATE__
 #define QUARTZ_BUILD_TIME  __TIME__
 
 void quartz_main(uint32_t mb_magic, uint32_t mb_info_addr);
 
-/* Kept for continuity with the old code: panics with a generic reason. */
+/* Halts the system with a message on screen. Never returns. */
 __attribute__((noreturn))
-void kernel_crash(uint32_t crashcode);
+void kernel_panic(const char* reason, uint32_t code);
 
 #endif

@@ -1,4 +1,4 @@
-; Cubic System Software - ISR Stubs + Thread Context Switch
+; Cubic System Software - ISR Stubs
 ;
 ; Exceptions 0-31 land on isr_exc_common, which hands the register frame to
 ; exception_handler() in C. That function panics and halts, so nothing after the
@@ -9,33 +9,40 @@
 
 [bits 32]
 
-extern thread_scheduler
-extern keyboard_irq
 extern timer_tick
+extern keyboard_irq
+extern mouse_irq
 extern exception_handler
 
 section .text
 
-; ---- IRQ0: PIT timer. Ticks, drives auto-repeat, then maybe switches thread.
+; ---- IRQ0: PIT timer. Ticks, then returns (no thread scheduler anymore). ----
 global isr32
 isr32:
     pusha
     mov al, 0x20
     out 0x20, al                 ; acknowledge on the master PIC
-    mov eax, esp                 ; the context we would return to
-    push eax
-    call timer_tick              ; returns the ESP to run next
-    add esp, 4
-    mov esp, eax                 ; switch stacks (no-op when it is ours)
+    call timer_tick              ; just increment the tick counter
     popa
     iret
 
-; ---- IRQ1: keyboard
+; ---- IRQ1: keyboard ----
 global isr33
 isr33:
     pusha
     call keyboard_irq
     mov al, 0x20
+    out 0x20, al
+    popa
+    iret
+
+; ---- IRQ12: PS/2 mouse (slave PIC, so acknowledge both) ----
+global isr44
+isr44:
+    pusha
+    call mouse_irq
+    mov al, 0x20
+    out 0xA0, al
     out 0x20, al
     popa
     iret

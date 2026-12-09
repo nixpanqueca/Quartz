@@ -150,6 +150,11 @@ static uint8_t extended_translate(uint8_t scancode) {
 }
 
 void keyboard_irq(void) {
+    /* Bit 5 of the status register: the byte in the output buffer came from
+     * the auxiliary (mouse) device. IRQ12 handles those. */
+    if (inb(0x64) & 0x20)
+        return;
+
     uint8_t scancode = inb(0x60);
 
     g_scancode = scancode;

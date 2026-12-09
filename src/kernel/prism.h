@@ -1,13 +1,18 @@
-/* Cubic System Software - Prism Interface */
+/* Cubic System Software - Prism interface */
+/* The UI layer. The bodies live in prism.c and are yours to write. */
 
 #ifndef PRISM_H
 #define PRISM_H
 
-extern char current_title[64];
+void prism_background(void);
 
-void PrismInit(void);
-void FB_update(void);
-void PrismSetTitle(const char* title);
-void PrismUpdateClock(void);
+/* Called once when the boot UI starts, right after the framebuffer is up. */
+void prism_init(void);
+
+/* Update function */
+void prism_update(void);
+
+/* Boot animation, runs before the OpenSpark menu is drawn. */
+void bootanim(void);
 
 #endif
